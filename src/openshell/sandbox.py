@@ -2181,6 +2181,21 @@ def _read_oidc_token_bundle(gateway_dir: pathlib.Path) -> dict | None:
         return None
 
 
+def _read_oidc_scopes(gateway_dir: pathlib.Path) -> str:
+    """Return the gateway's `oidc_scopes` from `metadata.json`, space-joined.
+
+    The Rust CLI sends these scopes on the refresh-token grant. Returns ""
+    if the file is absent or unreadable, or has no non-blank scopes.
+    """
+    metadata_path = gateway_dir / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    scopes = metadata.get("oidc_scopes") if isinstance(metadata, dict) else None
+    return " ".join(scopes.split()) if isinstance(scopes, str) else ""
+
+
 def _normalize_issuer(bundle: dict) -> str | None:
     """Return the bundle's issuer with a trailing slash stripped.
 
@@ -2525,18 +2540,19 @@ class _OidcRefresher:
         token_endpoint = self._discover_token_endpoint(bundle)
         client_id = bundle.get("client_id", "openshell-cli")
 
-        # RFC 6749 §6: refresh_token grant. Form-encoded POST with
-        # grant_type, refresh_token, and (for a public client) client_id.
+        # RFC 6749 §6: form-encoded refresh-token grant with optional scope.
         # No Authorization header (token_endpoint_auth_method="none").
+        form = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client_id,
+        }
+        scope = _read_oidc_scopes(self._gateway_dir)
+        if scope:
+            form["scope"] = scope
+
         try:
-            resp = self._http.post(
-                token_endpoint,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                    "client_id": client_id,
-                },
-            )
+            resp = self._http.post(token_endpoint, data=form)
         except httpx.HTTPError as e:
             raise SandboxError(
                 f"OIDC token refresh failed for gateway "
