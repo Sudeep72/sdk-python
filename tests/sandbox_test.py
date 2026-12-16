@@ -1426,18 +1426,16 @@ def test_cluster_bearer_provider_sends_gateway_oidc_scopes(
         )
     )
     _write_bundle(gateway_dir, access_token="old", expires_at=1)
-    created: list[Any] = []
-    real_init = _OidcRefresher.__init__
-
-    def recording_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        real_init(self, *args, **kwargs)
-        created.append(self)
-
-    monkeypatch.setattr(_OidcRefresher, "__init__", recording_init)
-    provider, close = _make_cluster_bearer_provider(gateway_dir, "g")
     seen_refresh: list[Any] = []
-    [refresher] = created
-    _install_mock_transport(refresher, _make_mock_transport(seen_refresh=seen_refresh))
+    transport = _make_mock_transport(seen_refresh=seen_refresh)
+    real_client = sandbox_module.httpx.Client
+
+    def mock_client(**kwargs: Any) -> Any:
+        return real_client(transport=transport, **kwargs)
+
+    # Route the refresher's own HTTP client through the mock transport.
+    monkeypatch.setattr(sandbox_module.httpx, "Client", mock_client)
+    provider, close = _make_cluster_bearer_provider(gateway_dir, "g")
     try:
         assert provider() == "refreshed-jwt"
     finally:

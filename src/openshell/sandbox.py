@@ -392,9 +392,7 @@ class ClientCredentialsAuth:
             value = metadata.get("oidc_audience")
             self._audience = value if isinstance(value, str) and value else None
         if self._scopes is None:
-            value = metadata.get("oidc_scopes")
-            if isinstance(value, str):
-                self._scopes = tuple(value.split())
+            self._scopes = _parse_oidc_scopes(metadata)
         # Preserve an explicit provider-level opt-in while also honoring the
         # active-gateway construction flag used by the existing OIDC refresher.
         self._insecure = self._insecure or insecure
@@ -2181,6 +2179,15 @@ def _read_oidc_token_bundle(gateway_dir: pathlib.Path) -> dict | None:
         return None
 
 
+def _parse_oidc_scopes(metadata: Mapping[str, object]) -> tuple[str, ...] | None:
+    """Split gateway metadata's `oidc_scopes` on whitespace, like the CLI.
+
+    Returns `None` when the field is absent or not a string.
+    """
+    value = metadata.get("oidc_scopes")
+    return tuple(value.split()) if isinstance(value, str) else None
+
+
 def _read_oidc_scopes(gateway_dir: pathlib.Path) -> str:
     """Return the gateway's `oidc_scopes` from `metadata.json`, space-joined.
 
@@ -2192,8 +2199,9 @@ def _read_oidc_scopes(gateway_dir: pathlib.Path) -> str:
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return ""
-    scopes = metadata.get("oidc_scopes") if isinstance(metadata, dict) else None
-    return " ".join(scopes.split()) if isinstance(scopes, str) else ""
+    if not isinstance(metadata, dict):
+        return ""
+    return " ".join(_parse_oidc_scopes(metadata) or ())
 
 
 def _normalize_issuer(bundle: dict) -> str | None:
